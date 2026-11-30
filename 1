@@ -1,0 +1,88 @@
+import numpy as np
+import cv2, io
+import matplotlib.pyplot as plt
+from PIL import Image
+from google.colab import files
+from tensorflow.keras import layers, models
+from tensorflow.keras.datasets import mnist
+
+(x_train, y_train), (x_test, y_test) = mnist.load_data()
+
+x_train = x_train.astype("float32") / 255
+x_test = x_test.astype("float32") / 255
+
+model = models.Sequential([
+    layers.Input(shape=(28, 28)),
+    layers.Reshape((28, 28, 1)),
+    layers.RandomRotation(0.05),
+    layers.RandomTranslation(0.08, 0.08),
+    layers.Flatten(),
+    layers.Dense(128, activation="relu"),
+    layers.Dense(64, activation="relu"),
+    layers.Dense(10, activation="softmax")
+])
+
+model.compile(
+    optimizer="adam",
+    loss="sparse_categorical_crossentropy",
+    metrics=["accuracy"]
+)
+
+history = model.fit(
+    x_train,
+    y_train,
+    epochs=5,
+    batch_size=128,
+    validation_split=0.1,
+    verbose=1
+)
+
+_, acc = model.evaluate(x_test, y_test, verbose=0)
+print(f"MNIST test accuracy: {acc*100:.2f}%")
+
+for name, data in files.upload().items():
+    img = Image.open(io.BytesIO(data)).convert("L")
+    gray = np.array(img)
+    gray = cv2.GaussianBlur(gray, (3, 3), 0)
+
+    mode = cv2.THRESH_BINARY_INV if np.median(gray) > 127 else cv2.THRESH_BINARY
+    _, binary = cv2.threshold(gray, 0, 255, mode + cv2.THRESH_OTSU)
+
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(binary)
+
+    if n < 2:
+        print("No digit detected")
+        continue
+
+    k = 1 + np.argmax(stats[1:, cv2.CC_STAT_AREA])
+    x, y, w, h, area = stats[k]
+
+    digit = np.where(labels[y:y+h, x:x+w] == k, 255, 0).astype("uint8")
+
+    scale = 20 / max(w, h)
+    nw, nh = max(1, round(w*scale)), max(1, round(h*scale))
+    digit = cv2.resize(digit, (nw, nh), interpolation=cv2.INTER_AREA)
+
+    processed = np.zeros((28, 28), dtype="uint8")
+    x, y = (28-nw)//2, (28-nh)//2
+    processed[y:y+nh, x:x+nw] = digit
+
+    p = model.predict(processed.astype("float32")[None] / 255, verbose=0)[0]
+    pred = int(np.argmax(p))
+
+    print(f"Predicted digit: {pred}")
+    print(f"Confidence: {p[pred]*100:.2f}%")
+
+    plt.figure(figsize=(8, 4))
+    plt.subplot(1, 2, 1)
+    plt.imshow(img, cmap="gray")
+    plt.title("Uploaded Image")
+    plt.axis("off")
+
+    plt.subplot(1, 2, 2)
+    plt.imshow(processed, cmap="gray", vmin=0, vmax=255)
+    plt.title(f"Predicted Digit: {pred}")
+    plt.axis("off")
+
+    plt.tight_layout()
+    plt.show()
